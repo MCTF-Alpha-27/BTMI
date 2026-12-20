@@ -9,12 +9,15 @@ import java.util.UUID;
 
 import com.btmi.BTMI;
 import com.btmi.Config;
+import com.btmi.belltower.skill.BellTowerSkillScheduler;
 import com.btmi.entity.GroundCrack;
+import com.btmi.entity.QuakeWave;
 import com.btmi.entity.RedLine;
 import com.btmi.entity.SpearBeam;
 import com.btmi.network.ShakePayload;
 import com.btmi.weapon.ModAnimations;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
@@ -25,7 +28,8 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -44,9 +48,28 @@ public final class DualWeaponHandler {
     private static final int CHARGE_TICKS = 40;
     private static final int CHARGE_DELAY = 8;
     private static final double LEVITATE_SPEED = 0.075D;
+    private static final int EQUAL_DASH_TICKS = 8;
+    private static final double EQUAL_QUAKE_SPACING = 1.7D;
+    private static final float EQUAL_QUAKE_RADIUS = 2.4F;
+    private static final float EQUAL_QUAKE_END_RADIUS = 3.3F;
 
     private static final Map<UUID, Ritual> RITUALS = new HashMap<>();
     private static final Map<UUID, Integer> THRUSTS = new HashMap<>();
+    private static final Map<UUID, EqualDash> EQUAL_DASHES = new HashMap<>();
+
+    private static final class EqualDash {
+        private final Vec3 start;
+        private final Vec3 direction;
+        private final double distance;
+        private Vec3 end;
+
+        private EqualDash(Vec3 start, Vec3 direction, double distance) {
+            this.start = start;
+            this.direction = direction;
+            this.distance = distance;
+            this.end = start;
+        }
+    }
 
     private static final class Ritual {
         private final List<UUID> targets = new ArrayList<>();
@@ -76,38 +99,10 @@ public final class DualWeaponHandler {
         player.getCooldowns().addCooldown(BTMI.EQUAL_SIGN.get(), Config.EQUAL_SLASH_COOLDOWN.get());
 
         ServerLevel level = (ServerLevel) player.level();
-        Vec3 look = player.getLookAngle();
-        Vec3 flat = new Vec3(look.x, 0.0D, look.z);
-        if (flat.lengthSqr() < 1.0E-6D) {
-            flat = new Vec3(0.0D, 0.0D, 1.0D);
-        }
-        flat = flat.normalize();
-
-        double range = Config.EQUAL_SLASH_RADIUS.get() + 3.5D;
-        double width = 1.5D;
-        float damage = Config.EQUAL_SLASH_DAMAGE.get().floatValue();
+        Vec3 direction = flatDirection(player);
         Vec3 start = player.position();
-
-        for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class,
-                player.getBoundingBox().inflate(range + 1.0D, 3.0D, range + 1.0D),
-                entity -> entity != player && entity.isAlive())) {
-            Vec3 delta = target.position().subtract(start);
-            Vec3 flatDelta = new Vec3(delta.x, 0.0D, delta.z);
-            double along = flatDelta.dot(flat);
-            if (along < 0.0D || along > range) {
-                continue;
-            }
-            Vec3 perpendicular = flatDelta.subtract(flat.scale(along));
-            if (perpendicular.length() > width || Math.abs(delta.y) > 3.0D) {
-                continue;
-            }
-            target.invulnerableTime = 0;
-            target.hurt(level.damageSources().playerAttack(player), damage);
-            target.push(flat.x * 0.35D, 0.85D, flat.z * 0.35D);
-            target.hurtMarked = true;
-            level.sendParticles(ParticleTypes.CRIT, target.getX(), target.getY() + 1.0D, target.getZ(),
-                    14, 0.3D, 0.3D, 0.3D, 0.25D);
-        }
+        double distance = Config.EQUAL_SLASH_RADIUS.get() + 3.5D;
+        EQUAL_DASHES.remove(player.getUUID());
 
         ServerPlayerPatch patch = EpicFightCapabilities.getServerPlayerPatch(player);
         if (patch != null) {
@@ -115,30 +110,171 @@ public final class DualWeaponHandler {
                     mainAxe ? Animations.VINDICATOR_SWING_AXE2 : ModAnimations.EQUAL_SLASH, 0.2F);
         }
 
-        level.addFreshEntity(new GroundCrack(level, start, flat, (float) range));
-        double groundY = player.getY() + 0.12D;
-        BlockParticleOption debris = new BlockParticleOption(ParticleTypes.BLOCK, Blocks.DIRT.defaultBlockState());
-        for (double d = 0.6D; d <= range; d += 0.35D) {
-            double x = start.x + flat.x * d;
-            double z = start.z + flat.z * d;
-            level.sendParticles(ParticleTypes.SQUID_INK, x, groundY, z, 2, 0.15D, 0.05D, 0.15D, 0.02D);
-            level.sendParticles(new DustParticleOptions(new Vector3f(0.7F, 0.02F, 0.05F), 1.4F),
-                    x, groundY + 0.05D, z, 2, 0.12D, 0.05D, 0.12D, 0.02D);
-            if (Math.round(d * 10.0D) % 3 == 0) {
-                level.sendParticles(ParticleTypes.SWEEP_ATTACK, x, groundY + 0.1D, z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
+        level.playSound(null, start.x, start.y, start.z,
+                SoundEvents.TRIDENT_RIPTIDE_1, SoundSource.PLAYERS, 1.5F, 0.9F);
+        level.playSound(null, start.x, start.y, start.z,
+                SoundEvents.PLAYER_ATTACK_SWEEP, SoundSource.PLAYERS, 1.6F, 0.7F);
+
+        EqualDash dash = new EqualDash(start, direction, distance);
+        EQUAL_DASHES.put(player.getUUID(), dash);
+        for (int tick = 1; tick <= EQUAL_DASH_TICKS; tick++) {
+            int step = tick;
+            BellTowerSkillScheduler.later(player, tick, p -> equalDashTick(p, dash, step));
+        }
+    }
+
+    private static void equalDashTick(ServerPlayer player, EqualDash dash, int tick) {
+        if (EQUAL_DASHES.get(player.getUUID()) != dash || player.isRemoved() || !player.isAlive()) {
+            return;
+        }
+        ServerLevel level = player.serverLevel();
+        double progress = Math.min(1.0D, tick / (double) EQUAL_DASH_TICKS);
+        double targetDistance = dash.distance * progress;
+        double targetX = dash.start.x + dash.direction.x * targetDistance;
+        double targetZ = dash.start.z + dash.direction.z * targetDistance;
+        if (!moveDashStep(player, level, targetX, targetZ)) {
+            EQUAL_DASHES.remove(player.getUUID());
+            finishEqualDash(level, player, dash);
+            return;
+        }
+        dash.end = player.position();
+        spawnEqualDashTrail(level, player);
+        if (tick >= EQUAL_DASH_TICKS) {
+            EQUAL_DASHES.remove(player.getUUID());
+            finishEqualDash(level, player, dash);
+        }
+    }
+
+    private static boolean moveDashStep(ServerPlayer player, ServerLevel level, double x, double z) {
+        Vec3 pos = player.position();
+        double[] ups = {0.0D, 0.5D, 1.0D};
+        for (double up : ups) {
+            AABB box = player.getBoundingBox().move(x - pos.x, up, z - pos.z);
+            if (level.noCollision(player, box)) {
+                player.teleportTo(x, pos.y + up, z);
+                player.setDeltaMovement(Vec3.ZERO);
+                player.resetFallDistance();
+                return true;
             }
         }
+        return false;
+    }
 
-        Vec3 endPoint = start.add(flat.scale(range));
-        level.sendParticles(ParticleTypes.FLASH, start.x + flat.x * 1.2D, groundY + 0.5D,
-                start.z + flat.z * 1.2D, 1, 0.0D, 0.0D, 0.0D, 0.0D);
-        level.sendParticles(ParticleTypes.SQUID_INK, endPoint.x, groundY + 0.3D, endPoint.z,
-                24, 0.4D, 0.3D, 0.4D, 0.06D);
-        level.playSound(null, start.x, start.y, start.z,
-                SoundEvents.MACE_SMASH_GROUND_HEAVY, SoundSource.PLAYERS, 1.4F, 0.8F);
-        level.playSound(null, endPoint.x, endPoint.y, endPoint.z,
-                SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 0.8F, 1.2F);
-        shake(level, endPoint, 0.9F, 12);
+    private static void spawnEqualDashTrail(ServerLevel level, ServerPlayer player) {
+        BlockPos ground = QuakeWave.findSurface(level, player.getX(), player.getZ(), player.getY() + 0.5D);
+        if (ground != null) {
+            BlockState state = level.getBlockState(ground);
+            BlockParticleOption dust = new BlockParticleOption(ParticleTypes.BLOCK, state);
+            for (int i = 0; i < 4; i++) {
+                double angle = level.random.nextDouble() * Math.PI * 2.0D;
+                double dirX = Math.cos(angle);
+                double dirZ = Math.sin(angle);
+                level.sendParticles(dust,
+                        player.getX() + dirX * 0.45D, player.getY() + 0.08D,
+                        player.getZ() + dirZ * 0.45D, 0,
+                        dirX * 0.12D, 0.12D, dirZ * 0.12D, 1.0D);
+            }
+        }
+        level.sendParticles(new DustParticleOptions(new Vector3f(0.72F, 0.02F, 0.06F), 1.3F),
+                player.getX(), player.getY() + 0.35D, player.getZ(), 3, 0.15D, 0.15D, 0.15D, 0.03D);
+        level.sendParticles(ParticleTypes.SWEEP_ATTACK, player.getX(), player.getY() + 1.0D, player.getZ(),
+                1, 0.1D, 0.1D, 0.1D, 0.0D);
+    }
+
+    private static void finishEqualDash(ServerLevel level, ServerPlayer player, EqualDash dash) {
+        Vec3 start = dash.start;
+        Vec3 end = dash.end;
+        Vec3 direction = dash.direction;
+        double length = new Vec3(end.x - start.x, 0.0D, end.z - start.z).length();
+        if (length < 0.05D) {
+            length = 0.0D;
+        }
+
+        int waves = Math.max(1, (int) Math.ceil(length / EQUAL_QUAKE_SPACING));
+        for (int i = 0; i < waves; i++) {
+            double t = waves == 1 ? 0.0D : i / (double) (waves - 1);
+            double d = length * t;
+            Vec3 center = new Vec3(
+                    start.x + direction.x * d,
+                    start.y + (end.y - start.y) * t,
+                    start.z + direction.z * d);
+            boolean last = i == waves - 1;
+            float radius = last ? EQUAL_QUAKE_END_RADIUS : EQUAL_QUAKE_RADIUS;
+            float speed = last ? 0.58F : 0.52F;
+            int delay = (int) Math.round(t * 4.0D);
+            level.addFreshEntity(new QuakeWave(level, center, radius, speed, direction, delay));
+        }
+
+        float damage = Config.EQUAL_SLASH_DAMAGE.get().floatValue();
+        double width = 1.5D;
+        Vec3 min = new Vec3(Math.min(start.x, end.x), Math.min(start.y, end.y), Math.min(start.z, end.z));
+        Vec3 max = new Vec3(Math.max(start.x, end.x), Math.max(start.y, end.y), Math.max(start.z, end.z));
+        AABB area = new AABB(min.x - width - 1.0D, min.y - 2.0D, min.z - width - 1.0D,
+                max.x + width + 1.0D, max.y + 3.0D, max.z + width + 1.0D);
+        for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, area,
+                entity -> entity != player && entity.isAlive())) {
+            Vec3 delta = target.position().subtract(start);
+            Vec3 flatDelta = new Vec3(delta.x, 0.0D, delta.z);
+            double along = flatDelta.dot(direction);
+            if (along < -0.5D || along > length + width) {
+                continue;
+            }
+            Vec3 perpendicular = flatDelta.subtract(direction.scale(along));
+            if (perpendicular.length() > width + target.getBbWidth() * 0.5D || Math.abs(delta.y) > 3.0D) {
+                continue;
+            }
+            target.invulnerableTime = 0;
+            target.hurt(level.damageSources().playerAttack(player), damage);
+            target.push(direction.x * 0.4D, 0.9D, direction.z * 0.4D);
+            target.hurtMarked = true;
+            level.sendParticles(ParticleTypes.CRIT, target.getX(), target.getY() + 1.0D, target.getZ(),
+                    14, 0.3D, 0.3D, 0.3D, 0.25D);
+        }
+
+        if (length > 0.2D) {
+            level.addFreshEntity(new GroundCrack(level, start.add(0.0D, 0.02D, 0.0D), direction, (float) length));
+        }
+
+        double baseAngle = Math.atan2(direction.z, direction.x);
+        BlockPos endGround = QuakeWave.findSurface(level, end.x, end.z, end.y);
+        if (endGround != null) {
+            BlockState state = level.getBlockState(endGround);
+            BlockParticleOption dust = new BlockParticleOption(ParticleTypes.BLOCK, state);
+            for (int i = 0; i < 36; i++) {
+                double angle = baseAngle + (level.random.nextDouble() - 0.5D) * Math.PI;
+                double radius = 0.3D + level.random.nextDouble() * 1.1D;
+                double dirX = Math.cos(angle);
+                double dirZ = Math.sin(angle);
+                double out = 0.15D + level.random.nextDouble() * 0.20D;
+                level.sendParticles(dust,
+                        end.x + dirX * radius, end.y + 0.1D + level.random.nextDouble() * 0.25D,
+                        end.z + dirZ * radius, 0,
+                        dirX * out, 0.22D + level.random.nextDouble() * 0.26D, dirZ * out, 1.0D);
+            }
+        }
+        for (int i = 0; i < 12; i++) {
+            double angle = baseAngle + ((i + 0.5D) / 12.0D - 0.5D) * Math.PI;
+            level.sendParticles(ParticleTypes.CRIMSON_SPORE,
+                    end.x + Math.cos(angle) * 1.2D, end.y + 0.25D,
+                    end.z + Math.sin(angle) * 1.2D, 1, 0.02D, 0.14D, 0.02D, 0.02D);
+        }
+
+        level.playSound(null, end.x, end.y, end.z,
+                SoundEvents.MACE_SMASH_GROUND_HEAVY, SoundSource.PLAYERS, 2.1F, 0.62F);
+        level.playSound(null, end.x, end.y, end.z,
+                SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 1.15F, 0.65F);
+        level.playSound(null, end.x, end.y, end.z,
+                SoundEvents.STONE_BREAK, SoundSource.PLAYERS, 1.6F, 0.58F);
+        shake(level, end, 1.9F, 15);
+    }
+
+    private static Vec3 flatDirection(ServerPlayer player) {
+        Vec3 look = player.getLookAngle();
+        Vec3 flat = new Vec3(look.x, 0.0D, look.z);
+        if (flat.lengthSqr() < 1.0E-6D) {
+            flat = new Vec3(0.0D, 0.0D, 1.0D);
+        }
+        return flat.normalize();
     }
 
     // ------------------------------------------------------------------

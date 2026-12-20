@@ -120,6 +120,7 @@ public class ProjectionPortal extends Entity {
 
         LightOrb orb = new LightOrb(BTMI.LIGHT_ORB_ENTITY.get(), level);
         orb.setOwner(this.ownerId == null ? null : level.getPlayerByUUID(this.ownerId));
+        orb.setProjectionShot(true);
         orb.setPos(muzzle.x, muzzle.y, muzzle.z);
         orb.shoot(direction.x, direction.y, direction.z, 2.2F, 0.0F);
         level.addFreshEntity(orb);

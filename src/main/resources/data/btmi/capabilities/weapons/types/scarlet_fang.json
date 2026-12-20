@@ -12,8 +12,8 @@
   },
   "livingmotion_modifier": {
     "two_hand": {
-      "idle": "epicfight:biped/living/hold_crossbow",
-      "confront": "epicfight:biped/living/hold_crossbow"
+      "idle": "btmi:biped/living/scarlet_fang_hold",
+      "confront": "btmi:biped/living/scarlet_fang_hold"
     }
   }
 }

@@ -1,11 +1,14 @@
 package com.btmi.item;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import com.btmi.BTMI;
 import com.btmi.Config;
+import com.btmi.belltower.skill.BellTowerSkillScheduler;
 import com.btmi.entity.LaserBolt;
 import com.btmi.entity.DeathSignSentinel;
 import com.btmi.entity.KnellCharge;
@@ -14,7 +17,9 @@ import com.btmi.network.DeathSignActionPayload;
 import com.btmi.network.ShakePayload;
 import com.btmi.weapon.ModAnimations;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -23,7 +28,10 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.TamableAnimal;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
@@ -34,6 +42,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
@@ -43,6 +52,10 @@ import yesman.epicfight.world.capabilities.entitypatch.player.ServerPlayerPatch;
 @EventBusSubscriber(modid = BTMI.MODID)
 public final class DeathSignHandler {
     private static final double SEARCH_RADIUS = 160.0D;
+    private static final int MAX_SENTINELS = 8;
+    private static final int RAM_ORDER_INTERVAL = 5;
+    private static final int HUNT_LAUNCH_INTERVAL = 4;
+    private static final int HUNT_PIERCE_INTERVAL = 5;
 
     private static final int KNELL_WINDUP = 16;
     private static final int KNELL_MARK_TICKS = 160;
@@ -51,8 +64,26 @@ public final class DeathSignHandler {
     private static final Map<UUID, Integer> LIT_TICKS = new HashMap<>();
     private static final Map<UUID, Knell> KNELLS = new HashMap<>();
     private static final Map<UUID, Long> JUDGED = new HashMap<>();
+    private static final Map<UUID, HuntOrder> HUNT_ORDERS = new HashMap<>();
 
     private record Knell(Vec3 target, int age) {
+    }
+
+    private static final class HuntOrder {
+        private final UUID targetUUID;
+        private final long startTick;
+        private final int totalCount;
+        private final List<UUID> sentinels = new ArrayList<>();
+        private final List<UUID> pierceOrder = new ArrayList<>();
+        private int pierceIndex;
+        private long nextPierceTick;
+        private boolean piercingStarted;
+
+        private HuntOrder(UUID targetUUID, long startTick, int totalCount) {
+            this.targetUUID = targetUUID;
+            this.startTick = startTick;
+            this.totalCount = totalCount;
+        }
     }
 
     private DeathSignHandler() {
@@ -62,30 +93,55 @@ public final class DeathSignHandler {
         return hand == 1 ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
     }
 
-    // 一次性处理双手。
-    public static void toggleBoth(ServerPlayer player) {
-        for (InteractionHand hand : InteractionHand.values()) {
-            ItemStack stack = player.getItemInHand(hand);
-            if (stack.is(BTMI.DEATH_SIGN.get())) {
-                deploy(player, hand);
-            } else if (stack.is(BTMI.DEATH_SIGN_RECALL.get())) {
-                recall(player, hand);
+    public static void handleSneakUse(ServerPlayer player, InteractionHand hand) {
+        boolean hasDeathSign = false;
+        boolean deployed = false;
+        for (InteractionHand candidate : InteractionHand.values()) {
+            if (player.getItemInHand(candidate).is(BTMI.DEATH_SIGN.get())) {
+                hasDeathSign = true;
+                if (deploy(player, candidate)) {
+                    deployed = true;
+                }
             }
+        }
+        if (!deployed && !hasDeathSign && player.getItemInHand(hand).is(BTMI.DEATH_SIGN_RECALL.get())) {
+            recallHand(player, hand);
         }
     }
 
-    // ------------------------------------------------------------------
-    // 召唤 / 召回 / 摧毁
-    // ------------------------------------------------------------------
-
-    public static void deploy(ServerPlayer player, InteractionHand hand) {
-        ItemStack stack = player.getItemInHand(hand);
-        if (!stack.is(BTMI.DEATH_SIGN.get())) {
+    private static void recallHand(ServerPlayer player, InteractionHand hand) {
+        if (!player.getItemInHand(hand).is(BTMI.DEATH_SIGN_RECALL.get())) {
             return;
         }
         ServerLevel level = (ServerLevel) player.level();
-        if (find(level, player, hand) != null) {
-            return;
+        int slot = slotForHand(player, hand);
+        for (DeathSignSentinel sentinel : ownedSentinels(level, player)) {
+            if (sentinel.getOwnerSlot() != slot) {
+                continue;
+            }
+            level.sendParticles(ParticleTypes.ENCHANT, sentinel.getX(), sentinel.getY(), sentinel.getZ(),
+                    20, 0.5D, 0.5D, 0.5D, 0.35D);
+            sentinel.discard();
+        }
+        player.setItemInHand(hand, new ItemStack(BTMI.DEATH_SIGN.get()));
+        level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                SoundEvents.ENDER_EYE_DEATH, SoundSource.PLAYERS, 1.0F, 1.2F);
+    }
+
+    private static int slotForHand(Player player, InteractionHand hand) {
+        return hand == InteractionHand.OFF_HAND ? Inventory.SLOT_OFFHAND : player.getInventory().selected;
+    }
+
+    public static boolean deploy(ServerPlayer player, InteractionHand hand) {
+        ItemStack stack = player.getItemInHand(hand);
+        if (!stack.is(BTMI.DEATH_SIGN.get())) {
+            return false;
+        }
+        ServerLevel level = (ServerLevel) player.level();
+        List<DeathSignSentinel> owned = ownedSentinels(level, player);
+        if (owned.size() >= MAX_SENTINELS) {
+            sendLimit(player);
+            return false;
         }
 
         DeathSignSentinel sentinel = new DeathSignSentinel(level, player, hand.ordinal());
@@ -96,24 +152,39 @@ public final class DeathSignHandler {
                 SoundEvents.ENCHANTMENT_TABLE_USE, SoundSource.PLAYERS, 1.0F, 1.4F);
         level.sendParticles(ParticleTypes.ENCHANT, sentinel.getX(), sentinel.getY(), sentinel.getZ(),
                 30, 0.5D, 0.5D, 0.5D, 0.4D);
+        return true;
     }
 
-    public static void recall(ServerPlayer player, InteractionHand hand) {
-        ItemStack stack = player.getItemInHand(hand);
-        if (!stack.is(BTMI.DEATH_SIGN_RECALL.get())) {
-            return;
-        }
+    public static void recallAll(ServerPlayer player) {
         ServerLevel level = (ServerLevel) player.level();
-        DeathSignSentinel sentinel = find(level, player, hand);
-        if (sentinel != null) {
+        List<DeathSignSentinel> owned = ownedSentinels(level, player);
+        for (DeathSignSentinel sentinel : owned) {
             level.sendParticles(ParticleTypes.ENCHANT, sentinel.getX(), sentinel.getY(), sentinel.getZ(),
-                    30, 0.5D, 0.5D, 0.5D, 0.4D);
+                    20, 0.5D, 0.5D, 0.5D, 0.35D);
             sentinel.discard();
         }
-        player.setItemInHand(hand, new ItemStack(BTMI.DEATH_SIGN.get()));
+        boolean restored = false;
+        for (int i = 0; i < player.getInventory().items.size(); i++) {
+            if (player.getInventory().items.get(i).is(BTMI.DEATH_SIGN_RECALL.get())) {
+                player.getInventory().items.set(i, new ItemStack(BTMI.DEATH_SIGN.get()));
+                restored = true;
+            }
+        }
+        for (int i = 0; i < player.getInventory().offhand.size(); i++) {
+            if (player.getInventory().offhand.get(i).is(BTMI.DEATH_SIGN_RECALL.get())) {
+                player.getInventory().offhand.set(i, new ItemStack(BTMI.DEATH_SIGN.get()));
+                restored = true;
+            }
+        }
+        if (restored || !owned.isEmpty()) {
+            level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                    SoundEvents.ENDER_EYE_DEATH, SoundSource.PLAYERS, 1.0F, 1.2F);
+        }
+    }
 
-        level.playSound(null, player.getX(), player.getY(), player.getZ(),
-                SoundEvents.ENDER_EYE_DEATH, SoundSource.PLAYERS, 1.0F, 1.2F);
+    private static void sendLimit(ServerPlayer player) {
+        player.displayClientMessage(Component.translatable("message.btmi.death_sign_limit")
+                .withStyle(ChatFormatting.RED), true);
     }
 
     public static void destroyRecallItem(ServerPlayer player, int hand) {
@@ -125,13 +196,23 @@ public final class DeathSignHandler {
     }
 
     public static DeathSignSentinel find(ServerLevel level, Player owner, InteractionHand hand) {
-        AABB area = owner.getBoundingBox().inflate(SEARCH_RADIUS);
-        for (DeathSignSentinel sentinel : level.getEntitiesOfClass(DeathSignSentinel.class, area)) {
-            if (sentinel.isOwnedBy(owner) && sentinel.getOwnerHand() == hand.ordinal()) {
+        for (DeathSignSentinel sentinel : ownedSentinels(level, owner)) {
+            if (sentinel.getOwnerHand() == hand.ordinal()) {
                 return sentinel;
             }
         }
         return null;
+    }
+
+    private static List<DeathSignSentinel> ownedSentinels(ServerLevel level, Player owner) {
+        List<DeathSignSentinel> result = new ArrayList<>();
+        AABB area = owner.getBoundingBox().inflate(SEARCH_RADIUS);
+        for (DeathSignSentinel sentinel : level.getEntitiesOfClass(DeathSignSentinel.class, area)) {
+            if (sentinel.isOwnedBy(owner) && !sentinel.isRemoved()) {
+                result.add(sentinel);
+            }
+        }
+        return result;
     }
 
     // ------------------------------------------------------------------
@@ -202,7 +283,7 @@ public final class DeathSignHandler {
                     .add(0.0D, sentinel.getBbHeight() * 0.5D, 0.0D)
                     .add(tip.scale(2.05D))
                     .subtract(crossbar.scale(0.65D));
-            if (sentinel.getOwnerHand() == 1) {
+            if (sentinel.position().subtract(player.position()).dot(normal) < 0.0D) {
                 muzzle = muzzle.add(normal.scale(-1.10D))
                         .add(tip.scale(0.2D))
                         .subtract(crossbar.scale(0.10D));
@@ -223,8 +304,8 @@ public final class DeathSignHandler {
     public static void castKnell(ServerPlayer player) {
         ItemStack main = player.getMainHandItem();
         ItemStack off = player.getOffhandItem();
-        boolean holding = main.is(BTMI.DEATH_SIGN.get()) || main.is(BTMI.DEATH_SIGN_RECALL.get())
-                || off.is(BTMI.DEATH_SIGN.get()) || off.is(BTMI.DEATH_SIGN_RECALL.get());
+        boolean holdingRecall = main.is(BTMI.DEATH_SIGN_RECALL.get()) || off.is(BTMI.DEATH_SIGN_RECALL.get());
+        boolean holding = holdingRecall || main.is(BTMI.DEATH_SIGN.get()) || off.is(BTMI.DEATH_SIGN.get());
         if (!holding) {
             return;
         }
@@ -234,17 +315,57 @@ public final class DeathSignHandler {
             return;
         }
 
-        int cooldown = Config.DEATH_SIGN_KNELL_COOLDOWN.get();
-        player.getCooldowns().addCooldown(BTMI.DEATH_SIGN.get(), cooldown);
-        player.getCooldowns().addCooldown(BTMI.DEATH_SIGN_RECALL.get(), cooldown);
-
         ServerLevel level = (ServerLevel) player.level();
+        ServerPlayerPatch patch = EpicFightCapabilities.getServerPlayerPatch(player);
+        if (holdingRecall) {
+            List<DeathSignSentinel> squad = activeSentinels(level, player);
+            LivingEntity locked = findSquadTarget(player, patch, level);
+            if (!squad.isEmpty() && locked != null) {
+                applyKnellCooldown(player);
+                markLit(player);
+                if (patch != null) {
+                    patch.playAnimationSynchronized(ModAnimations.DEATH_KNELL, 0.0F);
+                }
+                level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                        SoundEvents.BELL_BLOCK, SoundSource.PLAYERS, 1.4F, 0.7F);
+                level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                        SoundEvents.BELL_RESONATE, SoundSource.PLAYERS, 1.0F, 0.8F);
+                Vec3 point = locked.position().add(0.0D, locked.getBbHeight() * 0.5D, 0.0D);
+                level.sendParticles(ParticleTypes.END_ROD, point.x, point.y, point.z,
+                        18, 0.7D, 0.8D, 0.7D, 0.08D);
+                UUID targetUUID = locked.getUUID();
+                double angleOffset = level.random.nextDouble() * Math.PI * 2.0D;
+                HUNT_ORDERS.remove(player.getUUID());
+                HuntOrder order = new HuntOrder(targetUUID, level.getGameTime(), squad.size());
+                for (int i = 0; i < squad.size(); i++) {
+                    DeathSignSentinel sentinel = squad.get(i);
+                    order.sentinels.add(sentinel.getUUID());
+                    int index = i;
+                    int delay = i * HUNT_LAUNCH_INTERVAL;
+                    int total = squad.size();
+                    if (delay == 0) {
+                        sentinel.startHunt(locked, index, total, angleOffset);
+                    } else {
+                        BellTowerSkillScheduler.later(player, delay, p -> {
+                            LivingEntity current = livingByUuid(p.serverLevel(), targetUUID);
+                            if (current != null && current.isAlive() && !sentinel.isRemoved()) {
+                                sentinel.startHunt(current, index, total, angleOffset);
+                            }
+                        });
+                    }
+                }
+                order.pierceOrder.addAll(order.sentinels);
+                HUNT_ORDERS.put(player.getUUID(), order);
+                return;
+            }
+        }
+
+        applyKnellCooldown(player);
         Vec3 target = knellTarget(player, level);
         KNELLS.put(player.getUUID(), new Knell(target, 0));
         level.addFreshEntity(new KnellCharge(level, target));
         markLit(player);
 
-        ServerPlayerPatch patch = EpicFightCapabilities.getServerPlayerPatch(player);
         if (patch != null) {
             patch.playAnimationSynchronized(ModAnimations.DEATH_KNELL, 0.0F);
         }
@@ -253,6 +374,172 @@ public final class DeathSignHandler {
                 SoundEvents.BELL_BLOCK, SoundSource.PLAYERS, 1.4F, 0.7F);
         level.playSound(null, player.getX(), player.getY(), player.getZ(),
                 SoundEvents.BELL_RESONATE, SoundSource.PLAYERS, 1.0F, 0.8F);
+    }
+
+    private static void applyKnellCooldown(ServerPlayer player) {
+        int cooldown = Config.DEATH_SIGN_KNELL_COOLDOWN.get();
+        player.getCooldowns().addCooldown(BTMI.DEATH_SIGN.get(), cooldown);
+        player.getCooldowns().addCooldown(BTMI.DEATH_SIGN_RECALL.get(), cooldown);
+    }
+
+    private static List<DeathSignSentinel> activeSentinels(ServerLevel level, ServerPlayer player) {
+        List<DeathSignSentinel> result = new ArrayList<>();
+        for (DeathSignSentinel sentinel : ownedSentinels(level, player)) {
+            if (!sentinel.isRemoved()
+                    && player.getInventory().getItem(sentinel.getOwnerSlot()).is(BTMI.DEATH_SIGN_RECALL.get())) {
+                result.add(sentinel);
+            }
+        }
+        return result;
+    }
+
+    private static LivingEntity findSquadTarget(ServerPlayer player, ServerPlayerPatch patch, ServerLevel level) {
+        LivingEntity locked = patch == null ? null : patch.getTarget();
+        if (validTarget(player, locked)) {
+            return locked;
+        }
+        LivingEntity best = null;
+        double bestDistance = 32.0D * 32.0D;
+        for (LivingEntity entity : level.getEntitiesOfClass(LivingEntity.class,
+                player.getBoundingBox().inflate(32.0D), candidate -> validTarget(player, candidate))) {
+            double distance = entity.distanceToSqr(player);
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = entity;
+            }
+        }
+        return best;
+    }
+
+    private static boolean validTarget(ServerPlayer player, LivingEntity target) {
+        if (target == null || target == player || !target.isAlive() || target.isSpectator()) {
+            return false;
+        }
+        if (target.level() != player.level() || player.distanceToSqr(target) > 64.0D * 64.0D) {
+            return false;
+        }
+        if (target instanceof Player other && other.isCreative()) {
+            return false;
+        }
+        if (target instanceof TamableAnimal pet && pet.isOwnedBy(player)) {
+            return false;
+        }
+        return !player.isAlliedTo(target);
+    }
+
+    public static void onSentinelPierce(ServerPlayer player, DeathSignSentinel sentinel, LivingEntity target) {
+        if (target == null || !target.isAlive()) {
+            return;
+        }
+        target.invulnerableTime = 0;
+        target.hurt(target.level().damageSources().indirectMagic(sentinel, player),
+                Config.DEATH_SIGN_RAM_DAMAGE.get().floatValue());
+        target.addEffect(new MobEffectInstance(MobEffects.GLOWING, KNELL_MARK_TICKS, 0, false, false), player);
+        JUDGED.put(target.getUUID(), target.level().getGameTime() + KNELL_MARK_TICKS);
+        target.hurtMarked = true;
+        if (target.level() instanceof ServerLevel serverLevel) {
+            Vec3 point = target.position().add(0.0D, target.getBbHeight() * 0.55D, 0.0D);
+            serverLevel.sendParticles(ParticleTypes.FLASH, point.x, point.y, point.z,
+                    1, 0.0D, 0.0D, 0.0D, 0.0D);
+            serverLevel.sendParticles(ParticleTypes.CRIT, point.x, point.y, point.z,
+                    18, 0.35D, 0.4D, 0.35D, 0.2D);
+            serverLevel.sendParticles(ParticleTypes.END_ROD, point.x, point.y, point.z,
+                    8, 0.25D, 0.3D, 0.25D, 0.05D);
+            serverLevel.playSound(null, point.x, point.y, point.z,
+                    SoundEvents.TRIDENT_HIT, SoundSource.PLAYERS, 1.2F, 1.35F);
+        }
+    }
+
+    private static LivingEntity livingByUuid(ServerLevel level, UUID uuid) {
+        Entity entity = level.getEntities().get(uuid);
+        return entity instanceof LivingEntity living ? living : null;
+    }
+
+    private static void tickHuntOrder(ServerPlayer player, HuntOrder order) {
+        ServerLevel level = player.serverLevel();
+        LivingEntity target = livingByUuid(level, order.targetUUID);
+        if (target == null || !target.isAlive() || player.distanceToSqr(target) > 96.0D * 96.0D) {
+            cancelHuntOrder(player, order);
+            return;
+        }
+        long now = level.getGameTime();
+        long launchDone = order.startTick + (order.totalCount - 1L) * HUNT_LAUNCH_INTERVAL + 4L;
+        boolean allOrbit = true;
+        for (int i = order.sentinels.size() - 1; i >= 0; i--) {
+            UUID id = order.sentinels.get(i);
+            Entity entity = level.getEntities().get(id);
+            if (!(entity instanceof DeathSignSentinel sentinel) || sentinel.isRemoved()) {
+                order.sentinels.remove(i);
+                continue;
+            }
+            if (sentinel.isHuntingOrbit()) {
+                continue;
+            }
+            if (!sentinel.isHuntMode() && now > launchDone) {
+                order.sentinels.remove(i);
+                continue;
+            }
+            allOrbit = false;
+        }
+        if (order.sentinels.isEmpty()) {
+            HUNT_ORDERS.remove(player.getUUID());
+            return;
+        }
+        if (!order.piercingStarted) {
+            if (allOrbit) {
+                order.piercingStarted = true;
+                order.nextPierceTick = now + 4L;
+            }
+            return;
+        }
+        if (now < order.nextPierceTick) {
+            return;
+        }
+        while (order.pierceIndex < order.pierceOrder.size()) {
+            UUID id = order.pierceOrder.get(order.pierceIndex++);
+            Entity entity = level.getEntities().get(id);
+            if (entity instanceof DeathSignSentinel sentinel
+                    && !sentinel.isRemoved() && sentinel.isHuntingOrbit()) {
+                if (sentinel.beginHuntPierce(target)) {
+                    order.nextPierceTick = now + HUNT_PIERCE_INTERVAL;
+                    return;
+                }
+            }
+        }
+        HUNT_ORDERS.remove(player.getUUID());
+    }
+
+    private static void cancelHuntOrder(ServerPlayer player, HuntOrder order) {
+        HUNT_ORDERS.remove(player.getUUID());
+        ServerLevel level = player.serverLevel();
+        for (UUID id : order.sentinels) {
+            Entity entity = level.getEntities().get(id);
+            if (entity instanceof DeathSignSentinel sentinel) {
+                sentinel.abandonHunt();
+            }
+        }
+    }
+
+    @SubscribeEvent
+    public static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) {
+            return;
+        }
+        HuntOrder order = HUNT_ORDERS.remove(player.getUUID());
+        if (player.level() instanceof ServerLevel level) {
+            if (order != null) {
+                for (UUID id : order.sentinels) {
+                    Entity entity = level.getEntities().get(id);
+                    if (entity instanceof DeathSignSentinel sentinel) {
+                        sentinel.abandonHunt();
+                    }
+                }
+            } else {
+                for (DeathSignSentinel sentinel : ownedSentinels(level, player)) {
+                    sentinel.abandonHunt();
+                }
+            }
+        }
     }
 
     private static Vec3 knellTarget(ServerPlayer player, ServerLevel level) {
@@ -364,6 +651,11 @@ public final class DeathSignHandler {
     public static void handleAction(ServerPlayer player, int hand, int action) {
         ServerLevel level = (ServerLevel) player.level();
 
+        if (action == DeathSignActionPayload.ACTION_RECALL) {
+            recallAll(player);
+            return;
+        }
+
         if (action == DeathSignActionPayload.ACTION_KNELL) {
             castKnell(player);
             return;
@@ -371,21 +663,58 @@ public final class DeathSignHandler {
 
         if (action == DeathSignActionPayload.ACTION_ATTACK) {
             markLit(player);
+            List<DeathSignSentinel> active = new ArrayList<>();
+            for (DeathSignSentinel sentinel : ownedSentinels(level, player)) {
+                if (!sentinel.isRemoved()
+                        && player.getInventory().getItem(sentinel.getOwnerSlot()).is(BTMI.DEATH_SIGN_RECALL.get())) {
+                    active.add(sentinel);
+                }
+            }
+            for (int i = active.size() - 1; i > 0; i--) {
+                int j = level.random.nextInt(i + 1);
+                DeathSignSentinel swap = active.get(i);
+                active.set(i, active.get(j));
+                active.set(j, swap);
+            }
+            Vec3 direction = player.getLookAngle();
+            for (int i = 0; i < active.size(); i++) {
+                DeathSignSentinel sentinel = active.get(i);
+                int delay = i * RAM_ORDER_INTERVAL;
+                if (delay == 0) {
+                    sentinel.startRam(direction);
+                } else {
+                    BellTowerSkillScheduler.later(player, delay, p -> {
+                        if (!sentinel.isRemoved()) {
+                            sentinel.startRam(direction);
+                        }
+                    });
+                }
+            }
+            return;
         }
 
+        if (action != DeathSignActionPayload.ACTION_DETONATE) {
+            return;
+        }
+
+        List<DeathSignSentinel> owned = ownedSentinels(level, player);
         for (InteractionHand interactionHand : InteractionHand.values()) {
             if (!player.getItemInHand(interactionHand).is(BTMI.DEATH_SIGN_RECALL.get())) {
                 continue;
             }
-            DeathSignSentinel sentinel = find(level, player, interactionHand);
-            if (sentinel == null) {
-                continue;
-            }
-            if (action == DeathSignActionPayload.ACTION_ATTACK) {
-                sentinel.startRam(player.getLookAngle());
-            } else if (action == DeathSignActionPayload.ACTION_DETONATE) {
+            int slot = slotForHand(player, interactionHand);
+            boolean found = false;
+            for (DeathSignSentinel sentinel : owned) {
+                if (sentinel.getOwnerSlot() != slot || sentinel.isRemoved()) {
+                    continue;
+                }
+                if (!player.getInventory().getItem(slot).is(BTMI.DEATH_SIGN_RECALL.get())) {
+                    continue;
+                }
+                found = true;
                 sentinel.startDetonate(player.getLookAngle());
-                // 发射即消耗：即使之后什么都没撞到，武器也应立刻消失
+            }
+            if (found) {
                 destroyRecallItem(player, interactionHand.ordinal());
             }
         }
@@ -405,6 +734,11 @@ public final class DeathSignHandler {
         Knell knell = KNELLS.get(id);
         if (knell != null) {
             tickKnell((ServerLevel) player.level(), player, knell);
+        }
+
+        HuntOrder order = HUNT_ORDERS.get(id);
+        if (order != null) {
+            tickHuntOrder(player, order);
         }
 
         Integer left = LIT_TICKS.get(id);

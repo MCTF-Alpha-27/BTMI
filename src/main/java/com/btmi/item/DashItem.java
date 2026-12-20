@@ -130,7 +130,6 @@ public class DashItem extends Item {
     public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker) {
         if (attacker instanceof ServerPlayer serverPlayer) {
             DashAbilityHandler.markUnsheathed(serverPlayer);
-            DashProjectionSkill.addCharge(serverPlayer);
         }
         stack.hurtAndBreak(1, attacker, EquipmentSlot.MAINHAND);
         return true;

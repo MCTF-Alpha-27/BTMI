@@ -6,8 +6,10 @@ import java.util.Map;
 import java.util.UUID;
 
 import com.btmi.entity.FlameButterfly;
+import com.btmi.entity.FlameButterflySigil;
+import com.btmi.entity.FlameWingBurst;
 
-import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -61,10 +63,29 @@ public final class FlameCapeHandler {
         // 不一次性全部生成，交给 onPlayerTick 每隔几 tick 放出一只
         PENDING.put(player.getUUID(), new int[] { BUTTERFLY_COUNT, 0 });
 
-        level.sendParticles(ParticleTypes.FLAME, player.getX(), player.getY() + 1.2D, player.getZ(),
-                40, 1.2D, 0.6D, 1.2D, 0.05D);
+        double sigilY = player.getY() + 0.03D;
+        BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
+        int bx = (int) Math.floor(player.getX());
+        int bz = (int) Math.floor(player.getZ());
+        int startY = (int) Math.floor(player.getY() + 0.2D);
+        for (int dy = 0; dy <= 4; dy++) {
+            probe.set(bx, startY - dy, bz);
+            if (!level.getBlockState(probe).isAir()) {
+                sigilY = probe.getY() + 1.03D;
+                break;
+            }
+        }
+        level.addFreshEntity(new FlameButterflySigil(level, new Vec3(player.getX(), sigilY, player.getZ())));
+        Vec3 chest = player.position().add(0.0D, 1.15D, 0.0D);
+        level.addFreshEntity(new FlameWingBurst(level, chest, 1.85F, 0));
+        level.addFreshEntity(new FlameWingBurst(level, chest.add(0.0D, 0.25D, 0.0D), 1.15F, 3));
+
         level.playSound(null, player.getX(), player.getY(), player.getZ(),
-                SoundEvents.BLAZE_SHOOT, SoundSource.PLAYERS, 1.0F, 1.5F);
+                SoundEvents.BLAZE_SHOOT, SoundSource.PLAYERS, 1.0F, 1.45F);
+        level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                SoundEvents.FIRECHARGE_USE, SoundSource.PLAYERS, 0.9F, 1.35F);
+        level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                SoundEvents.FIREWORK_ROCKET_LAUNCH, SoundSource.PLAYERS, 0.55F, 1.25F);
     }
 
     /** 让场上的蝴蝶扑向准星指向的目标 */
@@ -127,8 +148,12 @@ public final class FlameCapeHandler {
 
         int index = BUTTERFLY_COUNT - pending[0];
         ServerLevel level = (ServerLevel) player.level();
-        level.addFreshEntity(new FlameButterfly(level, player,
-                index * Math.PI * 2.0D / BUTTERFLY_COUNT, index));
+        FlameButterfly butterfly = new FlameButterfly(level, player,
+                index * Math.PI * 2.0D / BUTTERFLY_COUNT, index);
+        level.addFreshEntity(butterfly);
+        level.addFreshEntity(new FlameWingBurst(level, butterfly.position(), 0.82F, 0));
+        level.playSound(null, butterfly.getX(), butterfly.getY(), butterfly.getZ(),
+                SoundEvents.BLAZE_SHOOT, SoundSource.PLAYERS, 0.32F, 1.55F + index * 0.04F);
 
         pending[0]--;
         pending[1] = SPAWN_INTERVAL;
@@ -156,11 +181,9 @@ public final class FlameCapeHandler {
         event.setAmount(event.getAmount() + FIRE_BONUS);
         victim.setRemainingFireTicks(Math.max(victim.getRemainingFireTicks(), FIRE_TICKS));
 
-        ServerLevel level = (ServerLevel) player.level();
-        level.sendParticles(ParticleTypes.FLAME,
-                victim.getX(), victim.getY() + victim.getBbHeight() * 0.5D, victim.getZ(),
-                8, 0.3D, 0.3D, 0.3D, 0.02D);
-
-
+        if (victim.level() instanceof ServerLevel level) {
+            Vec3 hit = victim.position().add(0.0D, victim.getBbHeight() * 0.55D, 0.0D);
+            level.addFreshEntity(new FlameWingBurst(level, hit, 0.55F, 0));
+        }
     }
 }

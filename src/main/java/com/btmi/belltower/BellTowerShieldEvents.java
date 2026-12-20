@@ -15,8 +15,10 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.OwnableEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.phys.EntityHitResult;
@@ -24,6 +26,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.ProjectileImpactEvent;
+import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.EntityTickEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
@@ -108,6 +111,43 @@ public final class BellTowerShieldEvents {
         shieldHit(level, projectile, BellTowerShield.center(player));
         markHeavy(player);
         projectile.discard();
+    }
+
+    @SubscribeEvent
+    public static void onIncomingDamage(LivingIncomingDamageEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player) || !BellTowerShield.isActive(player)) {
+            return;
+        }
+        DamageSource source = event.getSource();
+        Entity attacker = source.getEntity();
+        if (attacker == null || attacker == player) {
+            return;
+        }
+        Entity direct = source.getDirectEntity();
+        if (direct instanceof Projectile projectile) {
+            if (projectile instanceof BloodRainShell || projectile.getOwner() == player) {
+                return;
+            }
+            event.setCanceled(true);
+            shieldHit(player.serverLevel(), projectile, BellTowerShield.center(player));
+            markHeavy(player);
+            projectile.discard();
+            return;
+        }
+        if (!(attacker instanceof LivingEntity living)) {
+            return;
+        }
+        if (living instanceof OwnableEntity ownable && player.getUUID().equals(ownable.getOwnerUUID())) {
+            return;
+        }
+        if (player.isAlliedTo(living)) {
+            return;
+        }
+        if (attacker == direct) {
+            event.setCanceled(true);
+            shieldHit(player.serverLevel(), living, BellTowerShield.center(player));
+            markHeavy(player);
+        }
     }
 
     private static List<ServerPlayer> shieldedPlayers(ServerLevel level) {

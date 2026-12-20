@@ -43,5 +43,7 @@ public final class ModNetworking {
                 BellTowerOverlayPayload::handle);
         registrar.playToClient(ChronicleOpenPayload.TYPE, ChronicleOpenPayload.STREAM_CODEC,
                 ChronicleOpenPayload::handle);
+        registrar.playToClient(DashCleaveAnimPayload.TYPE, DashCleaveAnimPayload.STREAM_CODEC,
+                DashCleaveAnimPayload::handle);
     }
 }

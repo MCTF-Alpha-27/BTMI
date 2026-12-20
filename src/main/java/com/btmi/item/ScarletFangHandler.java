@@ -8,6 +8,8 @@ import com.btmi.BTMI;
 import com.btmi.Config;
 import com.btmi.entity.LaserBeam;
 import com.btmi.entity.LaserBolt;
+import com.btmi.entity.ScarletPulse;
+import com.btmi.entity.ScarletRing;
 import com.btmi.network.ShakePayload;
 
 import net.minecraft.core.particles.DustParticleOptions;
@@ -304,8 +306,11 @@ public final class ScarletFangHandler {
         RINGS.put(id, 0);
 
         ServerLevel level = (ServerLevel) player.level();
+        level.addFreshEntity(new ScarletRing(level, player));
         level.playSound(null, player.getX(), player.getY(), player.getZ(),
-                SoundEvents.BEACON_ACTIVATE, SoundSource.PLAYERS, 1.0F, 1.4F);
+                SoundEvents.BEACON_ACTIVATE, SoundSource.PLAYERS, 1.0F, 1.5F);
+        level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                SoundEvents.PLAYER_ATTACK_SWEEP, SoundSource.PLAYERS, 0.8F, 0.7F);
     }
 
     @SubscribeEvent
@@ -317,43 +322,37 @@ public final class ScarletFangHandler {
         if (age == null) {
             return;
         }
-        ServerLevel level = (ServerLevel) player.level();
-        Vec3 center = player.position().add(0.0D, 1.0D, 0.0D);
-
-        // 枪口画出的能量环
-        double baseAngle = age * 0.7D;
-        for (int i = 0; i < 16; i++) {
-            double angle = baseAngle + i * (Math.PI * 2.0D / 16.0D);
-            double x = center.x + Math.cos(angle) * RING_RADIUS;
-            double z = center.z + Math.sin(angle) * RING_RADIUS;
-            level.sendParticles(ParticleTypes.ELECTRIC_SPARK, x, center.y, z, 1, 0.0D, 0.02D, 0.0D, 0.01D);
-            if (i % 4 == 0) {
-                level.sendParticles(ParticleTypes.END_ROD, x, center.y, z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
-            }
-        }
-
         if (age < RING_SPIN_TICKS) {
             RINGS.put(player.getUUID(), age + 1);
             return;
         }
+        ServerLevel level = (ServerLevel) player.level();
 
-        // 脉冲：伤害 + 向外扩散的光环
         AABB area = player.getBoundingBox().inflate(RING_DAMAGE_RADIUS);
         for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, area,
                 entity -> entity != player && entity.isAlive())) {
             target.hurt(level.damageSources().playerAttack(player), RING_DAMAGE);
         }
-        for (int step = 0; step < 4; step++) {
-            double radius = RING_RADIUS + step * 0.7D;
-            for (int i = 0; i < 24; i++) {
-                double angle = i * (Math.PI * 2.0D / 24.0D);
-                double x = center.x + Math.cos(angle) * radius;
-                double z = center.z + Math.sin(angle) * radius;
-                level.sendParticles(ParticleTypes.SWEEP_ATTACK, x, center.y, z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
-            }
-        }
+
+        Vec3 origin = player.position();
+        level.addFreshEntity(new ScarletPulse(level, origin,
+                (float) (RING_RADIUS * 0.55D), (float) (RING_DAMAGE_RADIUS + 0.3D), 0));
+        level.addFreshEntity(new ScarletPulse(level, origin,
+                (float) (RING_RADIUS * 0.45D), (float) (RING_DAMAGE_RADIUS + 0.8D), 2));
+        level.addFreshEntity(new ScarletPulse(level, origin,
+                (float) (RING_RADIUS * 0.35D), (float) (RING_DAMAGE_RADIUS + 1.3D), 4));
+
         level.playSound(null, player.getX(), player.getY(), player.getZ(),
                 SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 1.2F, 0.8F);
+        level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                SoundEvents.PLAYER_ATTACK_SWEEP, SoundSource.PLAYERS, 1.5F, 0.8F);
+        level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 0.6F, 1.65F);
+        if (Config.SCREEN_SHAKE.get()) {
+            float strength = (float) (Config.SHAKE_STRENGTH.get() * 0.45D);
+            PacketDistributor.sendToPlayersNear(level, null, player.getX(), player.getY(), player.getZ(), 24.0D,
+                    new ShakePayload(player.getX(), player.getY(), player.getZ(), strength, 8));
+        }
         RINGS.remove(player.getUUID());
     }
 

@@ -14,6 +14,7 @@ public record DeathSignActionPayload(int hand, int action) implements CustomPack
     public static final int ACTION_ATTACK = 0;
     public static final int ACTION_DETONATE = 1;
     public static final int ACTION_KNELL = 2;
+    public static final int ACTION_RECALL = 3;
 
     public static final CustomPacketPayload.Type<DeathSignActionPayload> TYPE =
             new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(BTMI.MODID, "death_sign_action"));

@@ -7,6 +7,7 @@ import java.util.UUID;
 
 import com.btmi.BTMI;
 import com.btmi.Config;
+import com.btmi.entity.LightOrb;
 import com.btmi.network.DashActionPayload;
 
 import net.minecraft.core.particles.ParticleTypes;
@@ -16,6 +17,8 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -24,6 +27,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
@@ -177,6 +181,27 @@ public final class DashAbilityHandler {
     // ------------------------------------------------------------------
     // 事件
     // ------------------------------------------------------------------
+
+    @SubscribeEvent
+    public static void onIncomingDamage(LivingIncomingDamageEvent event) {
+        DamageSource source = event.getSource();
+        if (!(source.getEntity() instanceof ServerPlayer player)) {
+            return;
+        }
+        if (!player.getMainHandItem().is(BTMI.DASH.get())) {
+            return;
+        }
+        Entity direct = source.getDirectEntity();
+        if (direct instanceof LightOrb orb) {
+            if (!orb.isProjectionShot()) {
+                DashProjectionSkill.addCharge(player);
+            }
+            return;
+        }
+        if (direct == player || direct == null) {
+            DashProjectionSkill.addCharge(player);
+        }
+    }
 
     @SubscribeEvent
     public static void onPlayerTick(PlayerTickEvent.Post event) {

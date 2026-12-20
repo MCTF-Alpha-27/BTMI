@@ -1,6 +1,7 @@
 package com.btmi.client;
 
 import com.btmi.BTMI;
+import com.btmi.weapon.ModAnimations;
 
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.player.Player;
@@ -16,7 +17,7 @@ import yesman.epicfight.world.capabilities.EpicFightCapabilities;
 
 @EventBusSubscriber(modid = BTMI.MODID, value = Dist.CLIENT)
 public final class DashClientAnimations {
-    private static final int AIM_HOLD_TICKS = 7;
+    private static final int AIM_HOLD_TICKS = 14;
     private static final int SPIN_TICKS = 12;
     private static final int POINT_TICKS = 10;
     private static final int HOMERUN_TICKS = 15;
@@ -37,9 +38,9 @@ public final class DashClientAnimations {
         if (patch == null) {
             return;
         }
-        patch.playAnimationInClientSide(Animations.SPEAR_TWOHAND_AUTO1, 0.05F);
+        patch.playAnimationInClientSide(ModAnimations.DASH_SHOT, 0.03F);
         holdTicks = AIM_HOLD_TICKS;
-        BTMI.LOGGER.debug("[dash] aim pose for {} ticks", AIM_HOLD_TICKS);
+        BTMI.LOGGER.debug("[dash] gun fire pose for {} ticks", AIM_HOLD_TICKS);
     }
 
     /** 猩红之牙的能量环：用长柄的旋风斩动作表现旋转一周 */
@@ -116,7 +117,7 @@ public final class DashClientAnimations {
         if (holdTicks == 0) {
             LocalPlayerPatch patch = EpicFightCapabilities.getCachedLocalPlayerPatch();
             if (patch != null) {
-                patch.stopPlaying(Animations.SPEAR_TWOHAND_AUTO1);
+                patch.stopPlaying(ModAnimations.DASH_SHOT);
             }
         }
     }

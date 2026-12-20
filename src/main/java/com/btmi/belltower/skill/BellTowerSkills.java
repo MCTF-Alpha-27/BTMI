@@ -17,7 +17,7 @@ public final class BellTowerSkills {
     public static final String BELL_TOLL = "bell_toll";
     public static final String BLOOD_RUSH = "blood_rush";
     public static final String HARBINGER_REVELATION = "harbinger_revelation";
-    public static final String AGENT_RUIN = "agent_ruin";
+    public static final String AGENT_CALAMITY = "agent_calamity";
 
     private static final List<BellTowerSkill> ALL = List.of(
             new BellTowerSkill(BLOOD_RAIN, BellTowerSkillType.PASSIVE, BellTowerClass.NONE, 0, 0, icon("blood_rain")),
@@ -25,8 +25,8 @@ public final class BellTowerSkills {
             new BellTowerSkill(BLOOD_RUSH, BellTowerSkillType.ACTIVE, BellTowerClass.NONE, 140, 20, icon("blood_rush")),
             new BellTowerSkill(HARBINGER_REVELATION, BellTowerSkillType.ACTIVE, BellTowerClass.HARBINGER, 400, 15,
                     icon("harbinger_revelation")),
-            new BellTowerSkill(AGENT_RUIN, BellTowerSkillType.ACTIVE, BellTowerClass.AGENT, 300, 35,
-                    icon("agent_ruin")));
+            new BellTowerSkill(AGENT_CALAMITY, BellTowerSkillType.ACTIVE, BellTowerClass.AGENT, 300, 35,
+                    icon("agent_calamity")));
 
     private BellTowerSkills() {
     }

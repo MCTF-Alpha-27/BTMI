@@ -1,0 +1,20 @@
+{
+  "category": "LONGSWORD",
+  "usable_in_offhand": true,
+  "collider": {
+    "number": 3,
+    "center": [0.0, 0.0, -0.8],
+    "size": [0.5, 0.5, 1.8]
+  },
+  "combos": {
+    "one_hand": [
+      "btmi:biped/combat/death_sign_point",
+      "btmi:biped/combat/death_sign_point",
+      "btmi:biped/combat/death_sign_point"
+    ]
+  },
+  "styles": {
+    "default": "one_hand",
+    "cases": []
+  }
+}

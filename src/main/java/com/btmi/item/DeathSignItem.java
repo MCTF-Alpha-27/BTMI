@@ -52,7 +52,7 @@ public class DeathSignItem extends Item {
             return InteractionResultHolder.pass(stack);
         }
         if (player instanceof ServerPlayer serverPlayer) {
-            DeathSignHandler.toggleBoth(serverPlayer);
+            DeathSignHandler.handleSneakUse(serverPlayer, hand);
         }
         return InteractionResultHolder.sidedSuccess(player.getItemInHand(hand), level.isClientSide());
     }

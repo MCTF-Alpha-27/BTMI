@@ -1,7 +1,7 @@
 package com.btmi;
 
-import com.btmi.client.DashStaffItemRenderer;
 import com.btmi.client.DeathSignItemRenderer;
+import com.btmi.client.PatchedFlameCapeLayer;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
@@ -21,14 +21,12 @@ import yesman.epicfight.api.client.event.EpicFightClientEventHooks;
 public class BTMIClient {
     public BTMIClient(ModContainer container) {
         container.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
+        PatchedFlameCapeLayer.register();
     }
 
     @SubscribeEvent
     static void onClientSetup(FMLClientSetupEvent event) {
         EpicFightClientEventHooks.Registry.PATCHED_ITEM.registerEvent(registered -> {
-            registered.addItemRenderer(
-                    ResourceLocation.fromNamespaceAndPath(BTMI.MODID, "dash"),
-                    DashStaffItemRenderer::new);
             registered.addItemRenderer(
                     ResourceLocation.fromNamespaceAndPath(BTMI.MODID, "death_sign"),
                     DeathSignItemRenderer::new);

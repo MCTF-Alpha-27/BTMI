@@ -33,9 +33,18 @@ public final class ModClientSetup {
         event.registerEntityRenderer(BTMI.RED_LINE.get(), RedLineRenderer::new);
         event.registerEntityRenderer(BTMI.SPEAR_BEAM.get(), SpearBeamRenderer::new);
         event.registerEntityRenderer(BTMI.GROUND_CRACK.get(), GroundCrackRenderer::new);
+        event.registerEntityRenderer(BTMI.QUAKE_WAVE.get(), QuakeWaveRenderer::new);
+        event.registerEntityRenderer(BTMI.CALAMITY_WAVE.get(), CalamityWaveRenderer::new);
+        event.registerEntityRenderer(BTMI.EXCLAMATION_CHARGE.get(), ExclamationChargeRenderer::new);
+        event.registerEntityRenderer(BTMI.EXCLAMATION_BURST.get(), ExclamationBurstRenderer::new);
+        event.registerEntityRenderer(BTMI.EXCLAMATION_SLASH.get(), ExclamationSlashRenderer::new);
+        event.registerEntityRenderer(BTMI.SCARLET_RING.get(), ScarletRingRenderer::new);
+        event.registerEntityRenderer(BTMI.SCARLET_PULSE.get(), ScarletPulseRenderer::new);
         event.registerEntityRenderer(BTMI.PROJECTION_PORTAL.get(), ProjectionPortalRenderer::new);
         event.registerEntityRenderer(BTMI.PROJECTION_SHOCKWAVE.get(), ProjectionShockwaveRenderer::new);
         event.registerEntityRenderer(BTMI.FLAME_BUTTERFLY.get(), FlameButterflyRenderer::new);
+        event.registerEntityRenderer(BTMI.FLAME_BUTTERFLY_SIGIL.get(), FlameButterflySigilRenderer::new);
+        event.registerEntityRenderer(BTMI.FLAME_WING_BURST.get(), FlameWingBurstRenderer::new);
         event.registerEntityRenderer(BTMI.COLON_BULLET.get(),
                 context -> new ColonBulletRenderer(context, 0.35F));
         event.registerEntityRenderer(BTMI.BLOOD_RAIN_SHELL_ENTITY.get(),
@@ -46,7 +55,6 @@ public final class ModClientSetup {
         event.registerEntityRenderer(BTMI.BELL_TOLL_ENTITY.get(), BellTollRenderer::new);
     }
 
-
     @SubscribeEvent
     public static void registerMenuScreens(RegisterMenuScreensEvent event) {
         event.register(BTMI.COLON_MENU.get(), ColonScreen::new);
@@ -56,19 +64,6 @@ public final class ModClientSetup {
 
     @SubscribeEvent
     public static void registerClientExtensions(RegisterClientExtensionsEvent event) {
-        IClientItemExtensions dashExtensions = new IClientItemExtensions() {
-            private DashStaffRenderer renderer;
-
-            @Override
-            public BlockEntityWithoutLevelRenderer getCustomRenderer() {
-                if (this.renderer == null) {
-                    Minecraft minecraft = Minecraft.getInstance();
-                    this.renderer = new DashStaffRenderer(
-                            minecraft.getBlockEntityRenderDispatcher(), minecraft.getEntityModels());
-                }
-                return this.renderer;
-            }
-        };
         IClientItemExtensions deathSignExtensions = new IClientItemExtensions() {
             private DeathSignRenderer renderer;
 
@@ -82,7 +77,6 @@ public final class ModClientSetup {
                 return this.renderer;
             }
         };
-        event.registerItem(dashExtensions, BTMI.DASH.get());
         event.registerItem(deathSignExtensions, BTMI.DEATH_SIGN.get());
     }
 

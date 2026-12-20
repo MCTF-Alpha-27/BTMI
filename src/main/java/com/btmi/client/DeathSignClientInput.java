@@ -35,9 +35,11 @@ public final class DeathSignClientInput {
         }
         attackWasDown = attackDown;
 
-        // 引爆键
         while (ModKeyMappings.DETONATE_DEATH_SIGN.consumeClick()) {
-            sendForHeldItem(minecraft.player, DeathSignActionPayload.ACTION_DETONATE);
+            int action = minecraft.player.isShiftKeyDown()
+                    ? DeathSignActionPayload.ACTION_RECALL
+                    : DeathSignActionPayload.ACTION_DETONATE;
+            sendForHeldItem(minecraft.player, action);
         }
     }
 

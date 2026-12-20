@@ -24,8 +24,6 @@ import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.UseAnim;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.minecraft.world.level.Level;
-import net.minecraft.core.particles.ParticleTypes;
-import net.minecraft.world.phys.Vec3;
 
 public class ExclamationMarkItem extends Item {
     public static final double ATTACK_DAMAGE = 7.0D;
@@ -87,14 +85,8 @@ public class ExclamationMarkItem extends Item {
         int maxCharge = Math.max(1, Config.MAX_CHARGE_TICKS.get());
         float ratio = Mth.clamp(charge / (float) maxCharge, 0.0F, 1.0F);
 
-        if (level instanceof ServerLevel serverLevel && charge % 2 == 0) {
-            // 蓄力时武器周围汇聚能量，越接近满蓄力粒子越密集
-            Vec3 look = player.getLookAngle();
-            Vec3 focus = player.getEyePosition().add(look.scale(0.9D)).add(0.0D, -0.35D, 0.0D);
-            int count = 1 + Mth.floor(ratio * 6.0F);
-            double spread = 0.35D + ratio * 0.35D;
-            serverLevel.sendParticles(ParticleTypes.ELECTRIC_SPARK,
-                    focus.x, focus.y, focus.z, count, spread, spread, spread, 0.0D);
+        if (level instanceof ServerLevel serverLevel) {
+            SmashHandler.updateCharge(serverLevel, player, ratio);
             if (ratio >= 1.0F && charge % 6 == 0) {
                 serverLevel.playSound(null, player.getX(), player.getY(), player.getZ(),
                         SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.PLAYERS, 0.5F, 1.6F);
@@ -110,6 +102,9 @@ public class ExclamationMarkItem extends Item {
 
         int charge = getUseDuration(stack, livingEntity) - timeLeft;
         if (charge < Config.MIN_CHARGE_TICKS.get()) {
+            if (level instanceof ServerLevel serverLevel) {
+                SmashHandler.clearCharge(serverLevel, player);
+            }
             return;
         }
         if (level instanceof ServerLevel serverLevel) {

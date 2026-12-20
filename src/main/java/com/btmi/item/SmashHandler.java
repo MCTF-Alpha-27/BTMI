@@ -4,19 +4,26 @@ import java.util.List;
 
 import com.btmi.BTMI;
 import com.btmi.Config;
+import com.btmi.belltower.skill.BellTowerSkillScheduler;
+import com.btmi.entity.ExclamationBurst;
+import com.btmi.entity.ExclamationCharge;
+import com.btmi.entity.ExclamationSlash;
 import com.btmi.network.ShakePayload;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
@@ -34,9 +41,34 @@ public final class SmashHandler {
     private SmashHandler() {
     }
 
-    public static void perform(ServerLevel level, Player player, ItemStack stack, int chargeTicks) {        int minTicks = Config.MIN_CHARGE_TICKS.get();
+    public static void updateCharge(ServerLevel level, Player player, float ratio) {
+        ExclamationCharge existing = null;
+        for (ExclamationCharge effect : level.getEntitiesOfClass(ExclamationCharge.class,
+                player.getBoundingBox().inflate(8.0D), effect -> effect.isOwnedBy(player))) {
+            if (existing == null) {
+                existing = effect;
+                effect.setCharge(ratio);
+            } else {
+                effect.discard();
+            }
+        }
+        if (existing == null) {
+            ExclamationCharge effect = new ExclamationCharge(level, player);
+            effect.setCharge(ratio);
+            level.addFreshEntity(effect);
+        }
+    }
+
+    public static void clearCharge(ServerLevel level, Player player) {
+        for (ExclamationCharge effect : level.getEntitiesOfClass(ExclamationCharge.class,
+                player.getBoundingBox().inflate(8.0D), effect -> effect.isOwnedBy(player))) {
+            effect.discard();
+        }
+    }
+
+    public static void perform(ServerLevel level, Player player, ItemStack stack, int chargeTicks) {
+        int minTicks = Config.MIN_CHARGE_TICKS.get();
         int maxTicks = Math.max(minTicks + 1, Config.MAX_CHARGE_TICKS.get());
-        // 最小蓄力时为 0.0，满蓄力（或更久）时为 1.0
         float intensity = Mth.clamp((chargeTicks - minTicks) / (float) (maxTicks - minTicks), 0.0F, 1.0F);
 
         Vec3 eye = player.getEyePosition();
@@ -49,23 +81,69 @@ public final class SmashHandler {
         Vec3 impact = hitBlock ? blockHit.getLocation() : eye.add(look.scale(reach));
 
         damageEntities(level, player, impact, look, intensity);
-
-        if (hitBlock && Config.BREAK_BLOCKS.get()) {
-            double radius = Mth.lerp(intensity, Config.MIN_CHARGE_RADIUS.get(), Config.MAX_CHARGE_RADIUS.get());
-            destroyBlocks(level, player, impact, radius);
+        if (Config.BREAK_BLOCKS.get()) {
+            Vec3 breakPos = impact;
+            boolean canBreak = hitBlock;
+            if (!hitBlock) {
+                double groundY = findGroundBelow(level, impact, 4.0D);
+                if (!Double.isNaN(groundY)) {
+                    breakPos = new Vec3(impact.x, groundY - 0.5D, impact.z);
+                    canBreak = true;
+                }
+            }
+            if (canBreak) {
+                double radius = Mth.lerp(intensity, Config.MIN_CHARGE_RADIUS.get(), Config.MAX_CHARGE_RADIUS.get());
+                destroyBlocks(level, player, breakPos, radius);
+            }
         }
 
-        spawnShockwave(level, impact, look, intensity);
+        clearCharge(level, player);
+        spawnBurst(level, player, impact, intensity);
         playSounds(level, impact, intensity);
         sendScreenShake(level, impact, intensity);
 
-        player.swing(net.minecraft.world.InteractionHand.MAIN_HAND, true);
-        stack.hurtAndBreak(1, player, net.minecraft.world.entity.EquipmentSlot.MAINHAND);
+        player.swing(InteractionHand.MAIN_HAND, true);
+        stack.hurtAndBreak(1, player, EquipmentSlot.MAINHAND);
     }
 
-    // ------------------------------------------------------------------
-    // 全垒打
-    // ------------------------------------------------------------------
+    private static void spawnBurst(ServerLevel level, Player player, Vec3 impact, float intensity) {
+        float burstSize = (float) (1.35D + intensity * 2.35D);
+        level.addFreshEntity(new ExclamationBurst(level, impact, burstSize, false));
+        if (player instanceof ServerPlayer serverPlayer) {
+            BellTowerSkillScheduler.later(serverPlayer, 3, p -> p.serverLevel().addFreshEntity(
+                    new ExclamationBurst(p.serverLevel(), impact, burstSize * 0.68F, false)));
+        }
+        double groundY = findGroundBelow(level, impact);
+        if (!Double.isNaN(groundY) && Math.abs(groundY - impact.y) <= 2.2D) {
+            Vec3 groundPos = new Vec3(impact.x, groundY + 0.03D, impact.z);
+            float groundSize = (float) (1.7D + intensity * 2.6D);
+            level.addFreshEntity(new ExclamationBurst(level, groundPos, groundSize, true));
+            if (player instanceof ServerPlayer serverPlayer) {
+                BellTowerSkillScheduler.later(serverPlayer, 2, p -> p.serverLevel().addFreshEntity(
+                        new ExclamationBurst(p.serverLevel(), groundPos, groundSize * 1.24F, true)));
+            }
+        }
+    }
+
+    private static double findGroundBelow(ServerLevel level, Vec3 impact) {
+        return findGroundBelow(level, impact, 2.5D);
+    }
+
+    private static double findGroundBelow(ServerLevel level, Vec3 impact, double maxDrop) {
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        int bx = Mth.floor(impact.x);
+        int bz = Mth.floor(impact.z);
+        int maxY = Mth.floor(impact.y + 1.0D);
+        int minY = Mth.floor(impact.y - maxDrop);
+        for (int y = maxY; y >= minY; y--) {
+            pos.set(bx, y, bz);
+            BlockState state = level.getBlockState(pos);
+            if (!state.isAir() && state.isSolidRender(level, pos)) {
+                return y + 1.0D;
+            }
+        }
+        return Double.NaN;
+    }
 
     public static void homeRun(ServerLevel level, ServerPlayer player) {
         ItemStack stack = player.getMainHandItem();
@@ -107,53 +185,27 @@ public final class SmashHandler {
             target.hurt(level.damageSources().playerAttack(player), damage);
             target.push(flat.x * knockback, 1.1D, flat.z * knockback);
             target.hurtMarked = true;
-            level.sendParticles(ParticleTypes.CRIT, target.getX(), target.getY() + 1.0D, target.getZ(),
-                    16, 0.35D, 0.35D, 0.35D, 0.28D);
-            level.sendParticles(ParticleTypes.SMOKE, target.getX(), target.getY() + 0.8D, target.getZ(),
-                    8, 0.3D, 0.3D, 0.3D, 0.02D);
+            level.addFreshEntity(new ExclamationBurst(level,
+                    target.position().add(0.0D, target.getBbHeight() * 0.55D, 0.0D), 1.05F, false));
         }
 
         spawnHomeRunEffects(level, player, eye, flatLook, radius);
     }
 
     private static void spawnHomeRunEffects(ServerLevel level, ServerPlayer player, Vec3 eye, Vec3 flatLook, double radius) {
-        Vec3 right = new Vec3(-flatLook.z, 0.0D, flatLook.x);
+        float yaw = (float) (Mth.atan2(flatLook.x, -flatLook.z) * (180.0D / Math.PI));
         Vec3 center = eye.add(0.0D, -0.35D, 0.0D);
 
-        // 三层挥击弧线，外圈更大更亮
-        for (int layer = 0; layer < 3; layer++) {
-            double arcRadius = radius * (0.55D + layer * 0.2D);
-            double yOffset = layer * 0.28D;
-            int points = 36;
-            for (int i = 0; i <= points; i++) {
-                double angle = Math.toRadians(-82.0D + 164.0D * (i / (double) points));
-                Vec3 direction = flatLook.scale(Math.cos(angle)).add(right.scale(Math.sin(angle)));
-                Vec3 point = center.add(direction.scale(arcRadius)).add(0.0D, yOffset, 0.0D);
-                level.sendParticles(ParticleTypes.SWEEP_ATTACK, point.x, point.y, point.z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
-                if (i % 3 == 0) {
-                    level.sendParticles(ParticleTypes.CRIT, point.x, point.y, point.z,
-                            1, 0.0D, 0.0D, 0.0D, 0.03D);
-                }
-            }
-        }
+        level.addFreshEntity(new ExclamationSlash(level, center, yaw, (float) radius));
+        BellTowerSkillScheduler.later(player, 2, p -> p.serverLevel().addFreshEntity(
+                new ExclamationSlash(p.serverLevel(), center, yaw, (float) (radius * 1.12D))));
+        BellTowerSkillScheduler.later(player, 4, p -> p.serverLevel().addFreshEntity(
+                new ExclamationSlash(p.serverLevel(), center, yaw, (float) (radius * 1.26D))));
 
-        // 地面扩散的冲击环
-        for (int ring = 0; ring < 2; ring++) {
-            double ringRadius = 1.8D + ring * 1.4D;
-            for (int i = 0; i < 40; i++) {
-                double angle = i * (Math.PI * 2.0D / 40.0D);
-                level.sendParticles(ring == 0 ? ParticleTypes.CLOUD : ParticleTypes.POOF,
-                        player.getX() + Math.cos(angle) * ringRadius,
-                        player.getY() + 0.12D,
-                        player.getZ() + Math.sin(angle) * ringRadius,
-                        1, 0.0D, 0.02D, 0.0D, 0.01D);
-            }
-        }
-
-        level.sendParticles(ParticleTypes.FLASH, center.x + flatLook.x * 1.2D, center.y, center.z + flatLook.z * 1.2D,
-                1, 0.0D, 0.0D, 0.0D, 0.0D);
-        level.sendParticles(ParticleTypes.SWEEP_ATTACK, center.x + flatLook.x * 2.0D, center.y,
-                center.z + flatLook.z * 2.0D, 6, 0.6D, 0.2D, 0.6D, 0.0D);
+        level.addFreshEntity(new ExclamationBurst(level,
+                player.position().add(0.0D, 0.04D, 0.0D), (float) (radius * 0.85D), true));
+        Vec3 burstPos = center.add(flatLook.scale(radius * 0.35D));
+        level.addFreshEntity(new ExclamationBurst(level, burstPos, (float) (radius * 0.42D), false));
 
         level.playSound(null, player.getX(), player.getY(), player.getZ(),
                 SoundEvents.PLAYER_ATTACK_SWEEP, SoundSource.PLAYERS, 1.6F, 0.65F);
@@ -161,11 +213,15 @@ public final class SmashHandler {
                 SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 1.0F, 1.45F);
         level.playSound(null, player.getX(), player.getY(), player.getZ(),
                 SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 0.7F, 1.7F);
+        level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                SoundEvents.MACE_SMASH_AIR, SoundSource.PLAYERS, 1.3F, 0.85F);
+        level.playSound(null, player.getX(), player.getY(), player.getZ(),
+                SoundEvents.PLAYER_ATTACK_CRIT, SoundSource.PLAYERS, 1.4F, 0.9F);
 
         if (Config.SCREEN_SHAKE.get()) {
-            float strength = (float) (Config.SHAKE_STRENGTH.get() * 0.85D);
+            float strength = (float) (Config.SHAKE_STRENGTH.get() * 1.0D);
             PacketDistributor.sendToPlayersNear(level, null, player.getX(), player.getY(), player.getZ(), 40.0D,
-                    new ShakePayload(player.getX(), player.getY(), player.getZ(), strength, 12));
+                    new ShakePayload(player.getX(), player.getY(), player.getZ(), strength, 14));
         }
     }
 
@@ -183,7 +239,6 @@ public final class SmashHandler {
             if (distance > radius) {
                 continue;
             }
-            // 把目标从冲击点向外推开（若正好位于冲击点上则改用视线方向）
             Vec3 direction = distance < 1.0E-4D ? look : offset.normalize();
             double strength = 0.6D + 0.6D * intensity;
 
@@ -216,38 +271,16 @@ public final class SmashHandler {
                     if (state.getDestroySpeed(level, pos) < 0.0F) {
                         continue;
                     }
-                    if (level.destroyBlock(pos, dropItems, player)) {
+                    if (dropItems) {
+                        Block.dropResources(state, level, pos, level.getBlockEntity(pos), player,
+                                player.getMainHandItem());
+                    }
+                    if (level.setBlock(pos, Blocks.AIR.defaultBlockState(), 3)) {
                         broken++;
                     }
                 }
             }
         }
-    }
-
-    private static void spawnShockwave(ServerLevel level, Vec3 impact, Vec3 look, float intensity) {
-        level.sendParticles(ParticleTypes.EXPLOSION, impact.x, impact.y, impact.z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
-
-        // 粒子环
-        Vec3 up = Math.abs(look.y) > 0.99D ? new Vec3(1.0D, 0.0D, 0.0D) : new Vec3(0.0D, 1.0D, 0.0D);
-        Vec3 right = look.cross(up).normalize();
-        Vec3 vertical = right.cross(look).normalize();
-
-        int points = 24 + Mth.floor(intensity * 24.0F);
-        double ringRadius = 0.8D + 2.2D * intensity;
-        for (int i = 0; i < points; i++) {
-            double angle = (Math.PI * 2.0D * i) / points;
-            Vec3 direction = right.scale(Math.cos(angle)).add(vertical.scale(Math.sin(angle)));
-            Vec3 point = impact.add(direction.scale(ringRadius));
-            level.sendParticles(ParticleTypes.CLOUD, point.x, point.y, point.z, 1, 0.0D, 0.0D, 0.0D, 0.02D);
-            if (i % 2 == 0) {
-                level.sendParticles(ParticleTypes.CRIT, point.x, point.y, point.z, 1, 0.0D, 0.0D, 0.0D, 0.05D);
-            }
-        }
-
-        // 冲击点附近的尘土与碎屑
-        int dust = 15 + Mth.floor(intensity * 30.0F);
-        level.sendParticles(ParticleTypes.POOF, impact.x, impact.y, impact.z, dust, 0.6D, 0.4D, 0.6D, 0.05D);
-        level.sendParticles(ParticleTypes.CRIT, impact.x, impact.y, impact.z, dust, 0.8D, 0.6D, 0.8D, 0.15D);
     }
 
     private static void playSounds(ServerLevel level, Vec3 impact, float intensity) {
@@ -256,6 +289,10 @@ public final class SmashHandler {
                 SoundEvents.MACE_SMASH_GROUND_HEAVY, SoundSource.PLAYERS, 1.4F, pitch);
         level.playSound(null, impact.x, impact.y, impact.z,
                 SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 0.9F, 0.7F + 0.2F * intensity);
+        level.playSound(null, impact.x, impact.y, impact.z,
+                SoundEvents.ANVIL_LAND, SoundSource.PLAYERS, 0.7F + 0.3F * intensity, 0.55F + 0.2F * intensity);
+        level.playSound(null, impact.x, impact.y, impact.z,
+                SoundEvents.PLAYER_ATTACK_CRIT, SoundSource.PLAYERS, 1.2F + 0.4F * intensity, 0.9F);
     }
 
     private static void sendScreenShake(ServerLevel level, Vec3 impact, float intensity) {

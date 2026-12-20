@@ -112,6 +112,9 @@ public final class BellTowerShieldRenderer {
                     || BellTowerEnergy.get(player) <= 0) {
                 continue;
             }
+            if (!BellTowerShield.isExposedToSky(player.level(), player.blockPosition())) {
+                continue;
+            }
             Vec3 position = player.getPosition(partialTick);
             double dx = position.x - camera.x;
             double dy = position.y - camera.y;

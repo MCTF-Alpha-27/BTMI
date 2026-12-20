@@ -4,7 +4,6 @@ import java.util.UUID;
 
 import com.btmi.BTMI;
 
-import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
@@ -20,7 +19,7 @@ public class FlameButterfly extends Entity {
 
     private static final double BASE_ORBIT_RADIUS = 2.3D;
     private static final double ORBIT_HEIGHT = 1.25D;
-    private static final double CHASE_SPEED = 0.8D;
+    private static final double CHASE_SPEED = 2.6D;
     private static final float DAMAGE = 4.0F;
     /** 锁定目标后最多追多久，超时就消失 */
     private static final int TARGET_TIMEOUT = 120;
@@ -47,7 +46,18 @@ public class FlameButterfly extends Entity {
         this.spawnIndex = spawnIndex;
         // 每只的环绕半径略有差异，避免全部挤在同一圈上
         this.orbitRadius = BASE_ORBIT_RADIUS + (spawnIndex % 3) * 0.45D;
-        this.setPos(owner.getX(), owner.getY() + ORBIT_HEIGHT, owner.getZ());
+        Vec3 start = orbitPosition(owner, orbitPhase, spawnIndex, this.orbitRadius);
+        this.setPos(start.x, start.y, start.z);
+    }
+
+    private static Vec3 orbitPosition(Player owner, double orbitPhase, int spawnIndex, double orbitRadius) {
+        double angle = owner.tickCount * 0.10D + orbitPhase;
+        double height = ORBIT_HEIGHT
+                + (spawnIndex % 4 - 1.5D) * 0.12D
+                + Math.sin(owner.tickCount * 0.18D + orbitPhase * 1.7D) * 0.35D;
+        return new Vec3(owner.getX() + Math.cos(angle) * orbitRadius,
+                owner.getY() + height,
+                owner.getZ() + Math.sin(angle) * orbitRadius);
     }
 
     public boolean isOwnedBy(Player player) {
@@ -86,7 +96,7 @@ public class FlameButterfly extends Entity {
                 this.lastTargetPos = target.position();
                 this.hasLastTargetPos = true;
             }
-            boolean ready = this.tickCount >= this.targetSetAt + this.spawnIndex * 4;
+            boolean ready = this.tickCount >= this.targetSetAt + this.spawnIndex;
             if (ready) {
                 if (target != null && target.isAlive()) {
                     this.chase(level, target);
@@ -113,18 +123,8 @@ public class FlameButterfly extends Entity {
             return;
         }
 
-        double angle = owner.tickCount * 0.10D + this.orbitPhase;
-        double height = ORBIT_HEIGHT
-                + (this.spawnIndex % 4 - 1.5D) * 0.12D
-                + Math.sin(owner.tickCount * 0.18D + this.orbitPhase * 1.7D) * 0.35D;
-        this.setPos(owner.getX() + Math.cos(angle) * this.orbitRadius,
-                owner.getY() + height,
-                owner.getZ() + Math.sin(angle) * this.orbitRadius);
-
-        if (this.tickCount % 2 == 0) {
-            level.sendParticles(ParticleTypes.SMALL_FLAME,
-                    this.getX(), this.getY(), this.getZ(), 1, 0.02D, 0.02D, 0.02D, 0.0D);
-        }
+        Vec3 orbit = orbitPosition(owner, this.orbitPhase, this.spawnIndex, this.orbitRadius);
+        this.setPos(orbit.x, orbit.y, orbit.z);
     }
 
     private void chasePosition(ServerLevel level, Vec3 goal) {
@@ -134,15 +134,12 @@ public class FlameButterfly extends Entity {
             this.explodeAt(level);
             return;
         }
-        Vec3 step = toTarget.scale(CHASE_SPEED / distance);
+        Vec3 step = toTarget.scale(Math.min(CHASE_SPEED, distance) / distance);
         this.setPos(this.getX() + step.x, this.getY() + step.y, this.getZ() + step.z);
-        level.sendParticles(ParticleTypes.FLAME, this.getX(), this.getY(), this.getZ(),
-                2, 0.05D, 0.05D, 0.05D, 0.01D);
     }
 
     private void explodeAt(ServerLevel level) {
-        level.sendParticles(ParticleTypes.FLAME, this.getX(), this.getY(), this.getZ(),
-                10, 0.2D, 0.2D, 0.2D, 0.05D);
+        level.addFreshEntity(new FlameWingBurst(level, this.position(), 1.1F, 0));
         this.discard();
     }
 
@@ -153,10 +150,8 @@ public class FlameButterfly extends Entity {
             this.explode(level, target);
             return;
         }
-        Vec3 step = toTarget.scale(CHASE_SPEED / distance);
+        Vec3 step = toTarget.scale(Math.min(CHASE_SPEED, distance) / distance);
         this.setPos(this.getX() + step.x, this.getY() + step.y, this.getZ() + step.z);
-        level.sendParticles(ParticleTypes.FLAME, this.getX(), this.getY(), this.getZ(),
-                2, 0.05D, 0.05D, 0.05D, 0.01D);
     }
 
     private void explode(ServerLevel level, Entity target) {
@@ -166,10 +161,7 @@ public class FlameButterfly extends Entity {
             living.hurt(owner != null ? level.damageSources().playerAttack(owner) : level.damageSources().magic(), DAMAGE);
             living.setRemainingFireTicks(Math.max(living.getRemainingFireTicks(), 60));
         }
-        level.sendParticles(ParticleTypes.FLAME, this.getX(), this.getY(), this.getZ(),
-                12, 0.2D, 0.2D, 0.2D, 0.05D);
-        level.sendParticles(ParticleTypes.LAVA, this.getX(), this.getY(), this.getZ(),
-                2, 0.15D, 0.15D, 0.15D, 0.0D);
+        level.addFreshEntity(new FlameWingBurst(level, this.position(), 1.35F, 0));
         this.discard();
     }
 

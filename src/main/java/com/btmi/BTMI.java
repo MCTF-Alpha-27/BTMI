@@ -7,7 +7,12 @@ import org.slf4j.Logger;
 
 import com.btmi.entity.BellToll;
 import com.btmi.entity.ColonBullet;
+import com.btmi.entity.ExclamationBurst;
+import com.btmi.entity.ExclamationCharge;
+import com.btmi.entity.ExclamationSlash;
 import com.btmi.entity.FlameButterfly;
+import com.btmi.entity.FlameButterflySigil;
+import com.btmi.entity.FlameWingBurst;
 import com.btmi.entity.GroundCrack;
 import com.btmi.entity.LaserBeam;
 import com.btmi.entity.LaserBolt;
@@ -17,7 +22,11 @@ import com.btmi.entity.KnellCharge;
 import com.btmi.entity.KnellStrike;
 import com.btmi.entity.ProjectionPortal;
 import com.btmi.entity.ProjectionShockwave;
+import com.btmi.entity.CalamityWave;
+import com.btmi.entity.QuakeWave;
 import com.btmi.entity.RedLine;
+import com.btmi.entity.ScarletPulse;
+import com.btmi.entity.ScarletRing;
 import com.btmi.entity.SpearBeam;
 import com.btmi.block.BloodRainMortarBlock;
 import com.btmi.block.BloodRainMortarBlockEntity;
@@ -47,6 +56,7 @@ import com.btmi.item.StateAffairsChronicleItem;
 import com.btmi.item.StorytellerBookItem;
 import com.btmi.menu.BloodRainMenu;
 import com.btmi.menu.ColonMenu;
+import com.btmi.weapon.BTMIWeaponSkills;
 import com.btmi.weapon.ModWeaponTypes;
 import com.mojang.logging.LogUtils;
 import com.mojang.serialization.Codec;
@@ -433,6 +443,20 @@ public class BTMI {
                     .clientTrackingRange(10)
                     .updateInterval(1)
                     .build("flame_butterfly"));
+    public static final DeferredHolder<EntityType<?>, EntityType<FlameButterflySigil>> FLAME_BUTTERFLY_SIGIL = ENTITY_TYPES.register(
+            "flame_butterfly_sigil",
+            () -> EntityType.Builder.<FlameButterflySigil>of(FlameButterflySigil::new, MobCategory.MISC)
+                    .sized(0.1F, 0.1F)
+                    .clientTrackingRange(24)
+                    .updateInterval(1)
+                    .build("flame_butterfly_sigil"));
+    public static final DeferredHolder<EntityType<?>, EntityType<FlameWingBurst>> FLAME_WING_BURST = ENTITY_TYPES.register(
+            "flame_wing_burst",
+            () -> EntityType.Builder.<FlameWingBurst>of(FlameWingBurst::new, MobCategory.MISC)
+                    .sized(0.1F, 0.1F)
+                    .clientTrackingRange(32)
+                    .updateInterval(1)
+                    .build("flame_wing_burst"));
     public static final DeferredHolder<EntityType<?>, EntityType<LaserBeam>> LASER_BEAM = ENTITY_TYPES.register(
             "laser_beam",
             () -> EntityType.Builder.<LaserBeam>of(LaserBeam::new, MobCategory.MISC)
@@ -461,6 +485,55 @@ public class BTMI {
                     .clientTrackingRange(16)
                     .updateInterval(1)
                     .build("ground_crack"));
+    public static final DeferredHolder<EntityType<?>, EntityType<ExclamationCharge>> EXCLAMATION_CHARGE = ENTITY_TYPES.register(
+            "exclamation_charge",
+            () -> EntityType.Builder.<ExclamationCharge>of(ExclamationCharge::new, MobCategory.MISC)
+                    .sized(0.1F, 0.1F)
+                    .clientTrackingRange(16)
+                    .updateInterval(1)
+                    .build("exclamation_charge"));
+    public static final DeferredHolder<EntityType<?>, EntityType<ExclamationBurst>> EXCLAMATION_BURST = ENTITY_TYPES.register(
+            "exclamation_burst",
+            () -> EntityType.Builder.<ExclamationBurst>of(ExclamationBurst::new, MobCategory.MISC)
+                    .sized(0.1F, 0.1F)
+                    .clientTrackingRange(32)
+                    .updateInterval(1)
+                    .build("exclamation_burst"));
+    public static final DeferredHolder<EntityType<?>, EntityType<ExclamationSlash>> EXCLAMATION_SLASH = ENTITY_TYPES.register(
+            "exclamation_slash",
+            () -> EntityType.Builder.<ExclamationSlash>of(ExclamationSlash::new, MobCategory.MISC)
+                    .sized(0.1F, 0.1F)
+                    .clientTrackingRange(40)
+                    .updateInterval(1)
+                    .build("exclamation_slash"));
+    public static final DeferredHolder<EntityType<?>, EntityType<ScarletRing>> SCARLET_RING = ENTITY_TYPES.register(
+            "scarlet_ring",
+            () -> EntityType.Builder.<ScarletRing>of(ScarletRing::new, MobCategory.MISC)
+                    .sized(0.1F, 0.1F)
+                    .clientTrackingRange(32)
+                    .updateInterval(1)
+                    .build("scarlet_ring"));
+    public static final DeferredHolder<EntityType<?>, EntityType<ScarletPulse>> SCARLET_PULSE = ENTITY_TYPES.register(
+            "scarlet_pulse",
+            () -> EntityType.Builder.<ScarletPulse>of(ScarletPulse::new, MobCategory.MISC)
+                    .sized(0.1F, 0.1F)
+                    .clientTrackingRange(32)
+                    .updateInterval(1)
+                    .build("scarlet_pulse"));
+    public static final DeferredHolder<EntityType<?>, EntityType<QuakeWave>> QUAKE_WAVE = ENTITY_TYPES.register(
+            "quake_wave",
+            () -> EntityType.Builder.<QuakeWave>of(QuakeWave::new, MobCategory.MISC)
+                    .sized(0.1F, 0.1F)
+                    .clientTrackingRange(32)
+                    .updateInterval(1)
+                    .build("quake_wave"));
+    public static final DeferredHolder<EntityType<?>, EntityType<CalamityWave>> CALAMITY_WAVE = ENTITY_TYPES.register(
+            "calamity_wave",
+            () -> EntityType.Builder.<CalamityWave>of(CalamityWave::new, MobCategory.MISC)
+                    .sized(0.1F, 0.1F)
+                    .clientTrackingRange(64)
+                    .updateInterval(1)
+                    .build("calamity_wave"));
     public static final DeferredHolder<EntityType<?>, EntityType<ProjectionPortal>> PROJECTION_PORTAL = ENTITY_TYPES.register(
             "projection_portal",
             () -> EntityType.Builder.<ProjectionPortal>of(ProjectionPortal::new, MobCategory.MISC)
@@ -560,6 +633,7 @@ public class BTMI {
         ATTACHMENT_TYPES.register(modEventBus);
 
         ModWeaponTypes.register();
+        BTMIWeaponSkills.SKILLS.register(modEventBus);
 
         modContainer.registerConfig(ModConfig.Type.COMMON, Config.SPEC);
     }

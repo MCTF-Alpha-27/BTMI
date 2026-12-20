@@ -54,8 +54,10 @@ public final class BellTowerSkillEffects {
         ServerPlayerPatch patch = EpicFightCapabilities.getServerPlayerPatch(player);
         if (patch != null) {
             switch (skill.id()) {
-                case BellTowerSkills.BELL_TOLL, BellTowerSkills.AGENT_RUIN ->
+                case BellTowerSkills.BELL_TOLL ->
                         patch.playAnimationSynchronized(ModAnimations.BELL_TOLL, 0.0F);
+                case BellTowerSkills.AGENT_CALAMITY ->
+                        patch.playAnimationSynchronized(ModAnimations.CALAMITY_CALL, 0.15F);
                 case BellTowerSkills.BLOOD_RUSH ->
                         patch.playAnimationSynchronized(ModAnimations.BLOOD_RUSH, 0.0F);
                 case BellTowerSkills.HARBINGER_REVELATION -> {
@@ -75,7 +77,7 @@ public final class BellTowerSkillEffects {
             case BellTowerSkills.BELL_TOLL -> beginToll(player);
             case BellTowerSkills.BLOOD_RUSH -> beginRush(player);
             case BellTowerSkills.HARBINGER_REVELATION -> staffRevelation(player);
-            case BellTowerSkills.AGENT_RUIN -> beginRuin(player);
+            case BellTowerSkills.AGENT_CALAMITY -> beginCalamity(player);
             default -> {
             }
         }
@@ -326,83 +328,27 @@ public final class BellTowerSkillEffects {
         shake(level, destination, 1.1F, 10);
     }
 
-    private static void beginRuin(ServerPlayer player) {
+    private static void beginCalamity(ServerPlayer player) {
         ServerLevel level = player.serverLevel();
         Vec3 center = player.position();
         level.playSound(null, center.x, center.y, center.z,
-                SoundEvents.WARDEN_SONIC_CHARGE, SoundSource.PLAYERS, 1.8F, 0.55F);
-        for (int i = 0; i < 40; i++) {
+                SoundEvents.WARDEN_SONIC_CHARGE, SoundSource.PLAYERS, 1.8F, 0.5F);
+        level.playSound(null, center.x, center.y, center.z,
+                SoundEvents.BELL_RESONATE, SoundSource.PLAYERS, 1.2F, 0.55F);
+        for (int i = 0; i < 48; i++) {
             double angle = level.random.nextDouble() * TAU;
-            double radius = 2.0D + level.random.nextDouble() * 4.0D;
-            level.sendParticles(ParticleTypes.CRIMSON_SPORE,
-                    center.x + Math.cos(angle) * radius, center.y + 0.2D, center.z + Math.sin(angle) * radius,
-                    1, 0.0D, 0.3D, 0.0D, 0.02D);
-        }
-        BellTowerSkillScheduler.later(player, 14, BellTowerSkillEffects::ruinImpact);
-    }
-
-    private static void ruinImpact(ServerPlayer player) {
-        ServerLevel level = player.serverLevel();
-        Vec3 center = player.position();
-        level.playSound(null, center.x, center.y, center.z,
-                SoundEvents.BELL_BLOCK, SoundSource.PLAYERS, 3.2F, 0.42F);
-        level.playSound(null, center.x, center.y, center.z,
-                SoundEvents.MACE_SMASH_GROUND_HEAVY, SoundSource.PLAYERS, 2.0F, 0.45F);
-        level.playSound(null, center.x, center.y, center.z,
-                SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 2.2F, 0.5F);
-
-        level.addFreshEntity(new ProjectionShockwave(level, center.add(0.0D, 0.05D, 0.0D), 8.0F, true));
-        BellTowerSkillScheduler.later(player, 4, p -> p.serverLevel().addFreshEntity(
-                new ProjectionShockwave(p.serverLevel(), center.add(0.0D, 0.05D, 0.0D), 11.0F, true)));
-        level.sendParticles(ParticleTypes.FLASH, center.x, center.y + 1.0D, center.z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
-        level.sendParticles(ParticleTypes.EXPLOSION_EMITTER,
-                center.x, center.y + 0.5D, center.z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
-
-        for (int i = 0; i < 220; i++) {
-            double angle = level.random.nextDouble() * TAU;
-            double radius = 0.5D + level.random.nextDouble() * 7.5D;
+            double radius = 2.0D + level.random.nextDouble() * 5.0D;
             double x = center.x + Math.cos(angle) * radius;
             double z = center.z + Math.sin(angle) * radius;
-            double y = center.y + 0.2D + level.random.nextDouble() * 2.5D;
-            level.sendParticles(ParticleTypes.CRIT, x, y, z, 1, 0.0D, 0.4D, 0.0D, 0.1D);
-            if (i % 2 == 0) {
-                level.sendParticles(ParticleTypes.CRIMSON_SPORE, x, y, z, 1, 0.08D, 0.5D, 0.08D, 0.03D);
-            }
-            if (i % 7 == 0) {
-                level.sendParticles(ParticleTypes.SONIC_BOOM, x, y + 0.6D, z, 1, 0.0D, 0.0D, 0.0D, 0.0D);
+            level.sendParticles(ParticleTypes.CRIMSON_SPORE,
+                    x, center.y + 0.2D + level.random.nextDouble() * 1.5D, z,
+                    1, 0.0D, 0.25D, 0.0D, 0.02D);
+            if (i % 3 == 0) {
+                level.sendParticles(ParticleTypes.LARGE_SMOKE,
+                        x, center.y + 0.4D, z, 1, 0.1D, 0.3D, 0.1D, 0.01D);
             }
         }
-
-        int hits = 0;
-        for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class,
-                player.getBoundingBox().inflate(8.5D))) {
-            if (target == player || !target.isAlive() || target.isSpectator()) {
-                continue;
-            }
-            if (target instanceof Player other && other.isCreative()) {
-                continue;
-            }
-            if (target instanceof TamableAnimal pet && pet.isOwnedBy(player)) {
-                continue;
-            }
-            Vec3 offset = target.position().subtract(center);
-            if (offset.length() > 7.5D + target.getBbWidth() * 0.5D) {
-                continue;
-            }
-            target.hurt(player.damageSources().playerAttack(player), 18.0F);
-            Vec3 push = new Vec3(offset.x, 0.0D, offset.z);
-            if (push.lengthSqr() < 1.0E-4D) {
-                push = player.getLookAngle().multiply(1.0D, 0.0D, 1.0D);
-            }
-            if (push.lengthSqr() > 1.0E-4D) {
-                push = push.normalize();
-            }
-            target.push(push.x * 1.6D, 0.8D, push.z * 1.6D);
-            target.hurtMarked = true;
-            hits++;
-        }
-
-        shake(level, center, 2.4F, 20);
+        BellTowerSkillScheduler.later(player, 16, CalamitySummon::summon);
     }
 
     private static void staffRevelation(ServerPlayer player) {

@@ -42,10 +42,9 @@ public class DeathSignRecallItem extends Item {
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
 
-        // 潜行右键：召回悬浮实体（双手一并处理）
         if (player.isShiftKeyDown()) {
             if (player instanceof ServerPlayer serverPlayer) {
-                DeathSignHandler.toggleBoth(serverPlayer);
+                DeathSignHandler.handleSneakUse(serverPlayer, hand);
             }
             return InteractionResultHolder.sidedSuccess(player.getItemInHand(hand), level.isClientSide());
         }
